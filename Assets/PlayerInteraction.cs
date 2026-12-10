@@ -26,7 +26,10 @@ public class PlayerInteraction : MonoBehaviour
             distance, raycastMask,
             QueryTriggerInteraction.Ignore))
         {
-            Debug.Log(hit.collider.name);
+            Interactable target = hit.collider
+                .GetComponentInParent<Interactable>();
+            if (target != null)
+                target.Interact();
         }
         
    }
