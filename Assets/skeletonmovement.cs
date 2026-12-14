@@ -12,23 +12,32 @@ public class SkeletonMovement : MonoBehaviour
     [Header("Камера (если не указать, возьмет Main Camera)")]
     public Transform cameraTransform;
 
-    [Header("Музыка и танец")]
+    [Header("Танец 1 (кодом на клавишу 1)")]
     public AudioSource danceMusic;
-    public float danceSpeed = 6f;
+    public float salsaTempo = 5.5f;
+
+    [Header("Танец 2 (анимацией на клавишу 2)")]
+    public AudioSource danceMusic2;
 
     private Animator animator;
     private Rigidbody rb;
     private bool isGrounded = true;
-    private bool isDancing = false;
+
+    private bool isDancing1 = false;
+    private bool isDancing2 = false;
     private float danceTime = 0f;
 
+    private Transform pelvis;
     private Transform spine;
     private Transform head;
     private Transform leftUpperArm;
     private Transform rightUpperArm;
     private Transform leftForearm;
     private Transform rightForearm;
-    private Transform pelvis;
+    private Transform leftThigh;
+    private Transform rightThigh;
+    private Transform leftCalf;
+    private Transform rightCalf;
 
     void Start()
     {
@@ -45,12 +54,16 @@ public class SkeletonMovement : MonoBehaviour
         spine = FindBoneContaining("Spine1");
         if (spine == null) spine = FindBoneContaining("Spine");
         head = FindBoneContaining("Head");
+
         leftUpperArm = FindBoneContaining("L UpperArm", "L_UpperArm");
         rightUpperArm = FindBoneContaining("R UpperArm", "R_UpperArm");
         leftForearm = FindBoneContaining("L Forearm", "L_Forearm");
         rightForearm = FindBoneContaining("R Forearm", "R_Forearm");
 
-        Debug.Log($"Найдены кости для танца: Голова={head != null}, Спина={spine != null}, Л.Рука={leftUpperArm != null}, П.Рука={rightUpperArm != null}");
+        leftThigh = FindBoneContaining("L Thigh", "L_Thigh");
+        rightThigh = FindBoneContaining("R Thigh", "R_Thigh");
+        leftCalf = FindBoneContaining("L Calf", "L_Calf");
+        rightCalf = FindBoneContaining("R Calf", "R_Calf");
     }
 
     Transform FindBoneContaining(params string[] keywords)
@@ -109,7 +122,7 @@ public class SkeletonMovement : MonoBehaviour
 
         if (isMoving)
         {
-            StopDance();
+            StopAllDances();
 
             Vector3 moveDir = movement.normalized;
             transform.position += moveDir * currentSpeed * Time.deltaTime;
@@ -130,23 +143,33 @@ public class SkeletonMovement : MonoBehaviour
 
         if (Keyboard.current != null)
         {
+            // Клавиша 1 — первый танец (кодом)
             if (Keyboard.current.digit1Key.wasPressedThisFrame)
             {
-                if (!isDancing)
-                    StartDance();
+                if (!isDancing1)
+                    StartDance1();
                 else
-                    StopDance();
+                    StopAllDances();
+            }
+
+            // Клавиша 2 — второй танец (из Animator)
+            if (Keyboard.current.digit2Key.wasPressedThisFrame)
+            {
+                if (!isDancing2)
+                    StartDance2();
+                else
+                    StopAllDances();
             }
 
             if (Keyboard.current.leftCtrlKey.wasPressedThisFrame && animator != null)
             {
-                StopDance();
+                StopAllDances();
                 animator.SetTrigger("Slide");
             }
 
             if (Keyboard.current.spaceKey.wasPressedThisFrame && isGrounded)
             {
-                StopDance();
+                StopAllDances();
                 isGrounded = false;
                 if (rb != null)
                     rb.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
@@ -156,7 +179,7 @@ public class SkeletonMovement : MonoBehaviour
 
             if (Keyboard.current.qKey.wasPressedThisFrame && animator != null)
             {
-                StopDance();
+                StopAllDances();
                 animator.SetTrigger("Backflip");
             }
         }
@@ -164,49 +187,88 @@ public class SkeletonMovement : MonoBehaviour
 
     void LateUpdate()
     {
-        if (!isDancing) return;
+        // Двигаем кости только во время первого танца
+        if (!isDancing1) return;
 
-        danceTime += Time.deltaTime * danceSpeed;
-        float wave = Mathf.Sin(danceTime);
-        float doubleWave = Mathf.Sin(danceTime * 2f);
+        danceTime += Time.deltaTime * salsaTempo;
+
+        float beat = Mathf.Sin(danceTime);
+        float quickStep = Mathf.Sin(danceTime * 2f);
+        float hipSway = Mathf.Cos(danceTime);
 
         if (pelvis != null)
-            pelvis.localRotation *= Quaternion.Euler(0f, wave * 20f, doubleWave * 10f);
+            pelvis.localRotation *= Quaternion.Euler(quickStep * 6f, beat * 24f, hipSway * 14f);
 
         if (spine != null)
-            spine.localRotation *= Quaternion.Euler(doubleWave * 12f, -wave * 18f, wave * 15f);
+            spine.localRotation *= Quaternion.Euler(-quickStep * 5f, -beat * 20f, -hipSway * 10f);
 
         if (head != null)
-            head.localRotation *= Quaternion.Euler(doubleWave * 18f, wave * 25f, 0f);
+            head.localRotation *= Quaternion.Euler(Mathf.Abs(beat) * 8f, beat * 18f, -hipSway * 6f);
+
+        float leftStep = Mathf.Max(0f, beat);
+        float rightStep = Mathf.Max(0f, -beat);
+
+        if (leftThigh != null)
+            leftThigh.localRotation *= Quaternion.Euler(0f, 0f, -leftStep * 28f);
+        if (leftCalf != null)
+            leftCalf.localRotation *= Quaternion.Euler(0f, 0f, leftStep * 45f);
+
+        if (rightThigh != null)
+            rightThigh.localRotation *= Quaternion.Euler(0f, 0f, -rightStep * 28f);
+        if (rightCalf != null)
+            rightCalf.localRotation *= Quaternion.Euler(0f, 0f, rightStep * 45f);
 
         if (leftUpperArm != null)
-            leftUpperArm.localRotation *= Quaternion.Euler(0f, wave * 40f, -60f + doubleWave * 25f);
+            leftUpperArm.localRotation *= Quaternion.Euler(25f + rightStep * 15f, -beat * 25f, -35f);
 
         if (rightUpperArm != null)
-            rightUpperArm.localRotation *= Quaternion.Euler(0f, wave * 40f, 60f - doubleWave * 25f);
+            rightUpperArm.localRotation *= Quaternion.Euler(-25f - leftStep * 15f, -beat * 25f, 35f);
 
         if (leftForearm != null)
-            leftForearm.localRotation *= Quaternion.Euler(0f, 0f, -50f + wave * 30f);
+            leftForearm.localRotation *= Quaternion.Euler(0f, 35f, -65f + quickStep * 15f);
 
         if (rightForearm != null)
-            rightForearm.localRotation *= Quaternion.Euler(0f, 0f, 50f - wave * 30f);
+            rightForearm.localRotation *= Quaternion.Euler(0f, -35f, 65f - quickStep * 15f);
     }
 
-    void StartDance()
+    void StartDance1()
     {
-        isDancing = true;
+        StopAllDances();
+        isDancing1 = true;
         danceTime = 0f;
-        Debug.Log("Танец запущен!");
         if (danceMusic != null && !danceMusic.isPlaying)
             danceMusic.Play();
     }
 
-    void StopDance()
+    void StartDance2()
     {
-        if (!isDancing) return;
-        isDancing = false;
+        StopAllDances();
+        isDancing2 = true;
+        if (animator != null)
+            animator.SetBool("isDancing2", true);
+
+        // Играем второй трек (если назначен) или первый трек
+        AudioSource track = danceMusic2 != null ? danceMusic2 : danceMusic;
+        if (track != null && !track.isPlaying)
+            track.Play();
+    }
+
+    void StopAllDances()
+    {
+        isDancing1 = false;
+
+        if (isDancing2)
+        {
+            isDancing2 = false;
+            if (animator != null)
+                animator.SetBool("isDancing2", false);
+        }
+
         if (danceMusic != null && danceMusic.isPlaying)
             danceMusic.Stop();
+
+        if (danceMusic2 != null && danceMusic2.isPlaying)
+            danceMusic2.Stop();
     }
 
     void OnCollisionEnter(Collision collision)
@@ -217,5 +279,3 @@ public class SkeletonMovement : MonoBehaviour
         }
     }
 }
-
-
