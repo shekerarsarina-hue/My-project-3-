@@ -1,0 +1,21 @@
+Thank you for downloading my pack!
+
+---CONVERTING MATERIALS FROM BUILT-IN TO URP---
+
+---Unity 2022---
+1. Select all materials (they should appear magenta), from the top menu, click Edit > Rendering > Materials > Convert Selected Built-in Materials to URP.
+2. Done!
+
+---Unity 6---
+1. For Unity 6, open Window > Rendering > Render Pipeline Converter. Select the Built-in pipeline as the source and choose your target pipeline. Select “Material Upgrade,” then click “Initialize and Convert.”
+2. Done!
+
+---Texture Settings---
+1. Ensure all textures have their Filter Mode set to “Point (no filter)” to prevent blurriness.
+2. Texture Compression should be set to "None".
+
+No custom shaders are used. Materials are compatible with URP and HDRP, though HDRP has not been explicitly tested.
+
+------
+
+If you have any questions, you can contact me on revolvingpizzagames@gmail.com
