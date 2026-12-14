@@ -1,80 +1,95 @@
 using UnityEngine;
-using UnityEngine.InputSystem; // Подключаем новую систему ввода
+using UnityEngine.InputSystem;
 
 public class ThirdPersonCamera : MonoBehaviour
 {
-    [Header("Цель")]
+    [Header("Цель (перетащи сюда персонажа)")]
     public Transform target;
+    public Vector3 targetOffset = new Vector3(0f, 1.5f, 0f);
 
-    [Header("Настройки зума (колесико мыши)")]
-    public float distance = 7.0f;
+    [Header("Зум (колесико мыши)")]
+    public float distance = 5.0f;
     public float minDistance = 2.0f;
-    public float maxDistance = 15.0f;
-    public float zoomSpeed = 0.02f; // Для New Input System значение меньше, так как скролл выдает числа ~120
+    public float maxDistance = 12.0f;
+    public float zoomSpeed = 0.01f;
 
-    [Header("Настройки вращения (ЛКМ)")]
-    public float xSpeed = 15.0f;
-    public float ySpeed = 15.0f;
+    [Header("Вращение мышью")]
+    public float mouseSensitivity = 0.05f;
     public float yMinLimit = -20f;
-    public float yMaxLimit = 80f;
+    public float yMaxLimit = 75f;
 
     [Header("Плавность")]
-    public float smoothTime = 0.1f;
+    public float positionSmoothTime = 0.12f;
+    public float rotationSmoothSpeed = 12f; // Чем меньше число, тем плавнее и мягче поворот
 
-    private float x = 0.0f;
-    private float y = 0.0f;
+    [Header("Кнопка освобождения курсора (для нажатия кнопок UI)")]
+    public Key toggleCursorKey = Key.LeftAlt;
+
+    private float yaw;
+    private float pitch;
+    private float smoothYaw;
+    private float smoothPitch;
     private float targetDistance;
     private Vector3 currentVelocity;
+    private bool isCursorFree = false;
 
     void Start()
     {
         Vector3 angles = transform.eulerAngles;
-        x = angles.y;
-        y = angles.x;
+        yaw = smoothYaw = angles.y;
+        pitch = smoothPitch = angles.x;
         targetDistance = distance;
+
+        SetCursorState(false);
+    }
+
+    void Update()
+    {
+        if (Keyboard.current != null && Keyboard.current[toggleCursorKey].wasPressedThisFrame)
+        {
+            SetCursorState(!isCursorFree);
+        }
     }
 
     void LateUpdate()
     {
-        // Проверяем, что цель назначена и мышь подключена
         if (target == null || Mouse.current == null) return;
 
-        // 1. Вращение при зажатой левой кнопке мыши (New Input System)
-        if (Mouse.current.leftButton.isPressed)
+        // 1. Считываем движение мыши
+        if (!isCursorFree)
         {
             Vector2 mouseDelta = Mouse.current.delta.ReadValue();
-            x += mouseDelta.x * xSpeed * 0.02f;
-            y -= mouseDelta.y * ySpeed * 0.02f;
-
-            y = ClampAngle(y, yMinLimit, yMaxLimit);
+            yaw += mouseDelta.x * mouseSensitivity;
+            pitch -= mouseDelta.y * mouseSensitivity;
+            pitch = Mathf.Clamp(pitch, yMinLimit, yMaxLimit);
         }
 
-        // 2. Приближение и отдаление колесиком мыши (New Input System)
+        // Плавно подтягиваем углы поворота к целевым
+        smoothYaw = Mathf.LerpAngle(smoothYaw, yaw, Time.deltaTime * rotationSmoothSpeed);
+        smoothPitch = Mathf.LerpAngle(smoothPitch, pitch, Time.deltaTime * rotationSmoothSpeed);
+
+        // 2. Плавный зум колесиком
         float scroll = Mouse.current.scroll.ReadValue().y;
-        if (scroll != 0.0f)
+        if (scroll != 0f)
         {
             targetDistance -= scroll * zoomSpeed;
             targetDistance = Mathf.Clamp(targetDistance, minDistance, maxDistance);
         }
+        distance = Mathf.Lerp(distance, targetDistance, Time.deltaTime * 8f);
 
-        distance = Mathf.Lerp(distance, targetDistance, Time.deltaTime * 10f);
-
-        // 3. Расчет новой позиции и поворота
-        Quaternion rotation = Quaternion.Euler(y, x, 0);
-        Vector3 targetPosition = target.position + Vector3.up * 1.5f;
-        Vector3 desiredPosition = rotation * new Vector3(0.0f, 0.0f, -distance) + targetPosition;
+        // 3. Расчет позиции и поворота
+        Quaternion rotation = Quaternion.Euler(smoothPitch, smoothYaw, 0f);
+        Vector3 focusPoint = target.position + targetOffset;
+        Vector3 desiredPosition = focusPoint - (rotation * Vector3.forward * distance);
 
         transform.rotation = rotation;
-        transform.position = Vector3.SmoothDamp(transform.position, desiredPosition, ref currentVelocity, smoothTime);
+        transform.position = Vector3.SmoothDamp(transform.position, desiredPosition, ref currentVelocity, positionSmoothTime);
     }
 
-    private static float ClampAngle(float angle, float min, float max)
+    public void SetCursorState(bool free)
     {
-        if (angle < -360F) angle += 360F;
-        if (angle > 360F) angle -= 360F;
-        return Mathf.Clamp(angle, min, max);
+        isCursorFree = free;
+        Cursor.lockState = free ? CursorLockMode.None : CursorLockMode.Locked;
+        Cursor.visible = free;
     }
 }
-
-
-
