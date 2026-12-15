@@ -9,6 +9,11 @@ public class SkeletonMovement : MonoBehaviour
     public float jumpForce = 5f;
     public float rotationSpeed = 12f;
 
+    [Header("Инвалидная коляска (клавиша R)")]
+    public float wheelchairSpeed = 5f;
+    public float wheelchairBoostSpeed = 10f;
+    public GameObject wheelchairModel;
+
     [Header("Камера (если не указать, возьмет Main Camera)")]
     public Transform cameraTransform;
 
@@ -25,6 +30,7 @@ public class SkeletonMovement : MonoBehaviour
 
     private bool isDancing1 = false;
     private bool isDancing2 = false;
+    private bool isInWheelchair = false;
     private float danceTime = 0f;
 
     private Transform pelvis;
@@ -49,6 +55,9 @@ public class SkeletonMovement : MonoBehaviour
 
         if (cameraTransform == null && Camera.main != null)
             cameraTransform = Camera.main.transform;
+
+        if (wheelchairModel != null)
+            wheelchairModel.SetActive(false);
 
         pelvis = FindBoneContaining("Pelvis");
         spine = FindBoneContaining("Spine1");
@@ -118,7 +127,12 @@ public class SkeletonMovement : MonoBehaviour
 
         bool isMoving = movement.sqrMagnitude > 0.001f;
         bool isRunning = Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
-        float currentSpeed = isRunning ? runSpeed : speed;
+
+        float currentSpeed;
+        if (isInWheelchair)
+            currentSpeed = isRunning ? wheelchairBoostSpeed : wheelchairSpeed;
+        else
+            currentSpeed = isRunning ? runSpeed : speed;
 
         if (isMoving)
         {
@@ -138,12 +152,16 @@ public class SkeletonMovement : MonoBehaviour
         if (animator != null)
         {
             animator.SetBool("isWalking", isMoving);
-            animator.SetBool("isRunning", isRunning && isMoving);
+            animator.SetBool("isRunning", !isInWheelchair && isRunning && isMoving);
         }
 
         if (Keyboard.current != null)
         {
-            // Клавиша 1 — первый танец (кодом)
+            if (Keyboard.current.rKey.wasPressedThisFrame)
+            {
+                ToggleWheelchair();
+            }
+
             if (Keyboard.current.digit1Key.wasPressedThisFrame)
             {
                 if (!isDancing1)
@@ -152,7 +170,6 @@ public class SkeletonMovement : MonoBehaviour
                     StopAllDances();
             }
 
-            // Клавиша 2 — второй танец (из Animator)
             if (Keyboard.current.digit2Key.wasPressedThisFrame)
             {
                 if (!isDancing2)
@@ -161,7 +178,7 @@ public class SkeletonMovement : MonoBehaviour
                     StopAllDances();
             }
 
-            if (Keyboard.current.leftCtrlKey.wasPressedThisFrame && animator != null)
+            if (Keyboard.current.leftCtrlKey.wasPressedThisFrame && animator != null && !isInWheelchair)
             {
                 StopAllDances();
                 animator.SetTrigger("Slide");
@@ -173,11 +190,12 @@ public class SkeletonMovement : MonoBehaviour
                 isGrounded = false;
                 if (rb != null)
                     rb.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
-                if (animator != null)
+
+                if (animator != null && !isInWheelchair)
                     animator.SetTrigger("Jump");
             }
 
-            if (Keyboard.current.qKey.wasPressedThisFrame && animator != null)
+            if (Keyboard.current.qKey.wasPressedThisFrame && animator != null && !isInWheelchair)
             {
                 StopAllDances();
                 animator.SetTrigger("Backflip");
@@ -185,9 +203,32 @@ public class SkeletonMovement : MonoBehaviour
         }
     }
 
+    void ToggleWheelchair()
+    {
+        StopAllDances();
+        isInWheelchair = !isInWheelchair;
+
+        if (animator != null)
+            animator.SetBool("IsInWheelchair", isInWheelchair);
+
+        if (wheelchairModel != null)
+            wheelchairModel.SetActive(isInWheelchair);
+    }
+
+    void ExitWheelchair()
+    {
+        if (!isInWheelchair) return;
+        isInWheelchair = false;
+
+        if (animator != null)
+            animator.SetBool("IsInWheelchair", false);
+
+        if (wheelchairModel != null)
+            wheelchairModel.SetActive(false);
+    }
+
     void LateUpdate()
     {
-        // Двигаем кости только во время первого танца
         if (!isDancing1) return;
 
         danceTime += Time.deltaTime * salsaTempo;
@@ -233,6 +274,7 @@ public class SkeletonMovement : MonoBehaviour
 
     void StartDance1()
     {
+        ExitWheelchair();
         StopAllDances();
         isDancing1 = true;
         danceTime = 0f;
@@ -242,12 +284,12 @@ public class SkeletonMovement : MonoBehaviour
 
     void StartDance2()
     {
+        ExitWheelchair();
         StopAllDances();
         isDancing2 = true;
         if (animator != null)
             animator.SetBool("isDancing2", true);
 
-        // Играем второй трек (если назначен) или первый трек
         AudioSource track = danceMusic2 != null ? danceMusic2 : danceMusic;
         if (track != null && !track.isPlaying)
             track.Play();
@@ -279,3 +321,4 @@ public class SkeletonMovement : MonoBehaviour
         }
     }
 }
+
