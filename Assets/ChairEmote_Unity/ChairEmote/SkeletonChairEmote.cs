@@ -19,7 +19,9 @@ public class SkeletonChairEmote : MonoBehaviour
 #endif
     [Tooltip("Отключи, если нужна только эмоция на месте.")]
     public bool allowRide = true;
-    [Tooltip("Камера для движения WASD. Если поле пустое, используется Main Camera, а без неё — оси мира.")]
+    [Tooltip("По умолчанию WASD задаёт направление по осям мира. Включи для управления относительно камеры.")]
+    public bool cameraRelative = false;
+    [Tooltip("Используется только при включённом Camera Relative. Если поле пустое, берём Main Camera.")]
     public Transform cameraTransform;
     [Tooltip("Прыжок на пробел, когда скелет уже сидит.")]
     public bool allowJump = true;
@@ -27,6 +29,10 @@ public class SkeletonChairEmote : MonoBehaviour
     [Min(0f)] public float jumpHeight = 0.8f;
     [Tooltip("Максимальный подъём передних колёс в градусах.")]
     [Min(0f)] public float jumpTilt = 17f;
+    [Tooltip("Сальто назад вместе с коляской на Q. Для него нужен включённый Allow Jump.")]
+    public bool allowBackflip = true;
+    [Tooltip("Высота прыжка с сальто в метрах. На обычный прыжок не влияет.")]
+    [Min(0f)] public float backflipHeight = 1.35f;
     [Tooltip("Базовая скорость в метрах в секунду.")]
     [Min(0f)] public float speed = 0.99f;
     [Tooltip("Скорость поворота в градусах в секунду.")]
@@ -53,6 +59,8 @@ public class SkeletonChairEmote : MonoBehaviour
     private readonly HashSet<Collider> supports = new HashSet<Collider>();
     private float hopTime, flightDuration, landingPitch, landingGrip;
     private bool jumpRequested;
+    private bool backflip;
+    private float HopHeight => backflip ? backflipHeight : jumpHeight;
     private Quaternion rootNeutral;
     public bool IsJumping => hop != Hop.None;
     public bool IsActive => phase != Phase.Walking;
@@ -83,6 +91,10 @@ public class SkeletonChairEmote : MonoBehaviour
     private Vector2 moveInput;
     private Vector3 travelDirection;
     private Camera mainCamera;
+    private const RigidbodyConstraints RideAxes = RigidbodyConstraints.FreezePositionX
+        | RigidbodyConstraints.FreezePositionZ;
+    private bool addedYawLock;
+    private RigidbodyConstraints releasedAxes;
     private bool exitQueued;
     private float brakeStart;
 #if UNITY_2022_3_OR_NEWER
@@ -156,13 +168,14 @@ public class SkeletonChairEmote : MonoBehaviour
 
     private void Update()
     {
-        bool press = false, space = false;
+        bool press = false, space = false, flip = false;
         moveInput = Vector2.zero;
 #if ENABLE_INPUT_SYSTEM
         var k = Keyboard.current;
         if (k != null)
         {
             space = k.spaceKey.wasPressedThisFrame;
+            flip = k.qKey.wasPressedThisFrame;
             press = toggleKey != Key.None && k[toggleKey].wasPressedThisFrame;
             if (k.wKey.isPressed || k.upArrowKey.isPressed)    moveInput.y += 1f;
             if (k.sKey.isPressed || k.downArrowKey.isPressed)  moveInput.y -= 1f;
@@ -171,6 +184,7 @@ public class SkeletonChairEmote : MonoBehaviour
         }
 #elif ENABLE_LEGACY_INPUT_MANAGER
         space = Input.GetKeyDown(KeyCode.Space);
+        flip = Input.GetKeyDown(KeyCode.Q);
         press = Input.GetKeyDown(toggleKey);
         if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow))    moveInput.y += 1f;
         if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow))  moveInput.y -= 1f;
@@ -179,6 +193,7 @@ public class SkeletonChairEmote : MonoBehaviour
 #endif
         if (Time.deltaTime <= 0f) return;
         if (press) ToggleChair();
+        else if (flip && allowBackflip) BackflipChair();
         else if (space) JumpChair();
         if (!IsActive) return;
         float dt = Time.deltaTime;
@@ -255,11 +270,12 @@ public class SkeletonChairEmote : MonoBehaviour
         exitQueued = false;
         clock = stillTime = rollTime = rideMix = velocity = 0f;
         travelDirection = Vector3.zero;
-        mainCamera = cameraTransform ? null : Camera.main;
+        mainCamera = null;
         lastPosition = transform.position;
         for (int i = 0; i < 4; i++) angles[i] = 0f;
         try
         {
+            LockChairYaw();
             foreach (var script in GetComponents<MonoBehaviour>())
                 if (script && (script.GetType().Name == "SkeletonMovement" || script.GetType().Name == "JingleBonesDance"))
                     Pause(script);
@@ -305,9 +321,47 @@ public class SkeletonChairEmote : MonoBehaviour
         script.enabled = false;
     }
 
-    // Как в SkeletonMovement, наклон камеры не меняет ни высоту, ни скорость.
+    // Не даём столкновениям раскручивать коляску вокруг вертикальной оси.
+    private void LockChairYaw()
+    {
+        if (!body || body.isKinematic || (body.constraints & RigidbodyConstraints.FreezeRotationY) != 0) return;
+        Vector3 spin = body.angularVelocity;
+        spin.y = 0f;
+        body.angularVelocity = spin;
+        body.constraints |= RigidbodyConstraints.FreezeRotationY;
+        addedYawLock = true;
+    }
+
+    private void RestoreChairYaw()
+    {
+        if (addedYawLock && body) body.constraints &= ~RigidbodyConstraints.FreezeRotationY;
+        addedYawLock = false;
+    }
+
+    // Для езды освобождаем только перемещение по X и Z.
+    private void SetRideAxes(bool riding)
+    {
+        if (riding && body && !body.isKinematic)
+        {
+            RigidbodyConstraints blocked = body.constraints & RideAxes;
+            if (blocked == RigidbodyConstraints.None) return;
+            releasedAxes |= blocked;
+            body.constraints &= ~blocked;
+            body.WakeUp();
+        }
+        else if (releasedAxes != RigidbodyConstraints.None)
+        {
+            if (body) body.constraints |= releasedAxes;
+            releasedAxes = RigidbodyConstraints.None;
+        }
+    }
+
     private Vector3 GetMoveDirection()
     {
+        // Поворот скелета или камеры не меняет курс при удержании клавиш.
+        if (!cameraRelative)
+            return new Vector3(moveInput.x, 0f, moveInput.y).normalized;
+
         Transform view = cameraTransform;
         if (!view)
         {
@@ -337,16 +391,21 @@ public class SkeletonChairEmote : MonoBehaviour
         }
     }
 
-    // Этот метод можно привязать к отдельной кнопке в UI.
-    public void JumpChair()
+    // Эти методы можно привязать к отдельным кнопкам в UI.
+    public void JumpChair() => RequestHop(false);
+    public void BackflipChair() => RequestHop(true);
+
+    private void RequestHop(bool flip)
     {
-        if (!isActiveAndEnabled || !allowJump || jumpHeight <= 0f || phase != Phase.Seated || IsJumping || exitQueued) return;
+        if (!isActiveAndEnabled || !allowJump || phase != Phase.Seated || IsJumping || jumpRequested || exitQueued) return;
+        if (flip ? !allowBackflip || backflipHeight <= 0f : jumpHeight <= 0f) return;
         if (!CanLift())
         {
             Debug.LogWarning("Для прыжка нужен динамический Rigidbody с гравитацией и свободной осью Y в Freeze Position.", this);
             return;
         }
         body.WakeUp();
+        backflip = flip;
         jumpRequested = true;
     }
 
@@ -386,6 +445,7 @@ public class SkeletonChairEmote : MonoBehaviour
     {
         hop = Hop.None;
         jumpRequested = false;
+        backflip = false;
         hopTime = 0f;
     }
 
@@ -401,15 +461,20 @@ public class SkeletonChairEmote : MonoBehaviour
                 hop = Hop.Windup;
                 hopTime = 0f;
             }
+            else backflip = false;
         }
         if (hop == Hop.None) return;
         hopTime += dt;
         if (hop == Hop.Windup)
         {
-            if (!Supported() || exitQueued || !allowJump || jumpHeight <= 0f) { ClearHop(); return; }
+            if (!Supported() || exitQueued || !allowJump || HopHeight <= 0f || (backflip && !allowBackflip))
+            {
+                ClearHop();
+                return;
+            }
             if (hopTime + 0.00001f < WindupDuration) return;
             float gravity = -Physics.gravity.y;
-            float upward = Mathf.Sqrt(2f * gravity) * Mathf.Sqrt(jumpHeight);
+            float upward = Mathf.Sqrt(2f * gravity) * Mathf.Sqrt(HopHeight);
             flightDuration = 2f * upward / gravity;
             float boost = upward + 0.5f * gravity * dt - BodyVelocity.y;
             RaiseLimitIfNeeded(BodyVelocity.magnitude + Mathf.Abs(boost));
@@ -444,7 +509,9 @@ public class SkeletonChairEmote : MonoBehaviour
             float t = Mathf.Clamp01(hopTime / flightDuration);
             weight = 1f;
             grip = 0.30f - 0.19f * Ease(0f, 0.38f, t) + 0.08f * Ease(0.54f, 0.98f, t);
-            pitch = jumpTilt * (0.25f + 0.75f * Ease(0f, 0.33f, t)) * (1f - Ease(0.39f, 0.96f, t));
+            pitch = backflip
+                ? 0.25f * jumpTilt * (1f - Ease(0f, 0.25f, t))
+                : jumpTilt * (0.25f + 0.75f * Ease(0f, 0.33f, t)) * (1f - Ease(0.39f, 0.96f, t));
         }
         else if (hop == Hop.Landing)
         {
@@ -508,6 +575,7 @@ public class SkeletonChairEmote : MonoBehaviour
     private void FixedUpdate()
     {
         if (!IsActive) return;
+        SetRideAxes(allowRide && phase == Phase.Seated);
         if (!body || body.isKinematic) { ClearHop(); velocity = 0f; return; }
         float dt = Time.fixedDeltaTime;
         PhysicsHop(dt);
@@ -523,7 +591,8 @@ public class SkeletonChairEmote : MonoBehaviour
         if (velocity > 0.001f && turnSpeed > 0f && travelDirection.sqrMagnitude > 0f)
         {
             Quaternion target = Quaternion.LookRotation(travelDirection) * Quaternion.Inverse(heading);
-            body.MoveRotation(Quaternion.RotateTowards(body.rotation, target, turnSpeed * dt));
+            // Задаём ориентацию напрямую, не снимая Freeze Rotation Y и не создавая момента вращения.
+            body.rotation = Quaternion.RotateTowards(body.rotation, target, turnSpeed * dt);
         }
         Vector3 current = BodyVelocity;
         current.y = 0f;
@@ -534,6 +603,14 @@ public class SkeletonChairEmote : MonoBehaviour
     private static float Ease(float from, float to, float t)
     {
         return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(from, to, t));
+    }
+
+    private float BackflipAngle()
+    {
+        if (!backflip || hop != Hop.Air || flightDuration <= 0f) return 0f;
+        // Между шагами физики плавно доворачиваем модель. К касанию земли колёса уже внизу.
+        float elapsed = hopTime + Mathf.Clamp(Time.time - Time.fixedTime, 0f, Time.fixedDeltaTime);
+        return 360f * Ease(0f, 0.93f * flightDuration, elapsed);
     }
 
     private void ShowPose()
@@ -577,12 +654,24 @@ public class SkeletonChairEmote : MonoBehaviour
             chair.RotateAround(hub, right, -pitch);
             pivot.RotateAround(hub, right, -pitch);
         }
+
+        float spin = BackflipAngle();
+        if (spin > 0f && spin < 360f)
+        {
+            // Общая ось у сиденья. Корень игрока, коллайдер и камера не кувыркаются.
+            Vector3 center = transform.TransformPoint(floorLocal + Vector3.up * (0.68f * scale));
+            Vector3 right = transform.rotation * heading * Vector3.right;
+            chair.RotateAround(center, right, -spin);
+            pivot.RotateAround(center, right, -spin);
+        }
     }
 
     private void Finish()
     {
         if (!IsActive) return;
         ClearHop();
+        SetRideAxes(false);
+        RestoreChairYaw();
         phase = Phase.Walking;
 #if UNITY_2022_3_OR_NEWER
         if (raisedVelocityLimit && body) body.maxLinearVelocity = previousVelocityLimit;
